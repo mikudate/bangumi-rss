@@ -7,7 +7,7 @@ on:
   push:
     paths:
       - 'bangumi-feeds.json'
-      - 'tools/bangumi_collections_feed.py'
+      - 'tools/**'
       - '.github/workflows/refresh.yml'
 
 permissions:
@@ -29,6 +29,10 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install cover processing dependency
+        run: python -m pip install 'Pillow>=12,<14'
+      - name: Test
+        run: python -m unittest discover -s tools
       - name: Generate feeds
         run: |
           REPO="${{ github.event.repository.name }}"

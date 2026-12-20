@@ -26,6 +26,8 @@ from email.utils import format_datetime
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
+from covers import cover_html, prepare
+
 API = "https://api.bgm.tv"
 USER_AGENT = "bangumi-collections-feed/1.0 (+https://github.com/DIYgod/RSSHub)"
 
@@ -109,11 +111,16 @@ def render_progress(item: dict) -> str:
     return " · ".join(parts)
 
 
-def item_html(item: dict, show_user: bool) -> str:
+def cover_url(item: dict) -> str:
+    images = (item.get("subject") or {}).get("images") or {}
+    return normalize_image(images.get("common") or images.get("medium") or images.get("large"))
+
+
+def item_html(item: dict, show_user: bool, covers=None) -> str:
     subject = item.get("subject") or {}
     subject_id = item.get("subject_id")
     subject_url = f"https://bgm.tv/subject/{subject_id}"
-    cover = normalize_image(subject.get("images", {}).get("common") or subject.get("images", {}).get("medium") or subject.get("images", {}).get("large"))
+    cover = cover_url(item)
     title = subject.get("name_cn") or subject.get("name") or f"条目 {subject_id}"
     original_title = subject.get("name") if subject.get("name_cn") and subject.get("name") and subject.get("name") != subject.get("name_cn") else ""
     subject_type_name = SUBJECT_TYPE_NAMES.get(str(item.get("subject_type")), "条目")
@@ -126,13 +133,7 @@ def item_html(item: dict, show_user: bool) -> str:
     updated = format_date(item.get("updated_at"))
     collection_url = f"https://bgm.tv/user/{item.get('_username')}/collections"
 
-    parts: list[str] = []
-    if cover:
-        parts.append(
-            f'<a href="{html.escape(subject_url, quote=True)}">'
-            f'<img src="{html.escape(cover, quote=True)}" alt="{html.escape(title, quote=True)}" width="100" align="left" style="margin:0 12px 8px 0;border-radius:4px;">'
-            f"</a>"
-        )
+    parts = [cover_html(cover, subject_url, title, covers)]
 
     title_html = f'<b><a href="{html.escape(subject_url, quote=True)}">{html.escape(title)}</a></b>'
     if original_title:
@@ -160,7 +161,6 @@ def item_html(item: dict, show_user: bool) -> str:
         f'<p style="margin:0;"><small>{source}收藏于 {html.escape(updated or "未知")} · '
         f'<a href="{html.escape(subject_url, quote=True)}">查看条目</a></small></p>'
     )
-    parts.append('<div style="clear:both;"></div>')
 
     return "".join(parts)
 
@@ -245,7 +245,7 @@ def feed_title(results: list[dict], subject_type: str, collection_type: str) -> 
     return label + suffix
 
 
-def build_feed_xml(feed: dict, base_url: str, limit: int, fixture_dir: str | None, delay: float) -> tuple[str, str, list[str], int] | None:
+def build_feed_xml(feed: dict, base_url: str, limit: int, fixture_dir: str | None, delay: float, public_dir: Path | None = None) -> tuple[str, str, list[str], int] | None:
     users = [str(user).strip() for user in feed.get("users", []) if str(user).strip()]
     subject_type = str(feed.get("subject_type", "all"))
     collection_type = str(feed.get("type", "all"))
@@ -279,6 +279,9 @@ def build_feed_xml(feed: dict, base_url: str, limit: int, fixture_dir: str | Non
     link = collection_page_url(users, subject_type, collection_type)
     description = "Bangumi 用户收藏：" + "、".join(f"{result['user']['nickname']}（{len(result['items'])} 条）" for result in results)
 
+    covers = {}
+    if public_dir is not None and not fixture_dir:
+        covers = prepare(map(cover_url, raw_items), public_dir, base_url)
     items_xml: list[str] = []
     for item in raw_items:
         subject = item.get("subject") or {}
@@ -296,7 +299,7 @@ def build_feed_xml(feed: dict, base_url: str, limit: int, fixture_dir: str | Non
             f'<guid isPermaLink="false">{escape(guid)}</guid>'
             f"<pubDate>{format_datetime(pub_date.astimezone(timezone.utc))}</pubDate>"
             f"<dc:creator>{escape(item['_nickname'])}</dc:creator>"
-            f"<description>{escape(item_html(item, show_user))}</description>"
+            f"<description>{escape(item_html(item, show_user, covers))}</description>"
             "</item>"
         )
 
@@ -376,7 +379,7 @@ def main() -> int:
         for current in feeds:
             current_slug = str(current.get("slug") or slug)
             print(f"Building {current_slug}...")
-            result = build_feed_xml(current, base_url, min(args.limit, 100), args.fixture_dir, args.delay)
+            result = build_feed_xml(current, base_url, min(args.limit, 100), args.fixture_dir, args.delay, out_dir.parent)
             if result is None:
                 print(f"  ! skipped {current_slug}: no data", file=sys.stderr)
                 continue
